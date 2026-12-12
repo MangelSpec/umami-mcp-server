@@ -247,6 +247,26 @@ func TestHTTP_InitializeHostIsRedactedPlaceholder(t *testing.T) {
 	}
 }
 
+func TestHTTP_LargeRequestID(t *testing.T) {
+	handler := NewHTTPHandler(nil, 1)
+	body := `{"jsonrpc":"2.0","id":9007199254740993,"method":"initialize"}`
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req.Header.Set("X-Umami-Host", "http://localhost")
+	req.Header.Set("X-Umami-Api-Key", "test-key")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	var resp struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.ID != 9007199254740993 || w.Header().Get("Mcp-Session-Id") == "" {
+		t.Fatalf("unexpected initialize response: %s", w.Body)
+	}
+}
+
 func TestHTTP_ToolsList(t *testing.T) {
 	umami := setupTestUmamiServer()
 	defer umami.Close()
@@ -335,6 +355,9 @@ func TestHTTP_DeleteSession(t *testing.T) {
 func TestHTTP_OptionsPreflight(t *testing.T) {
 	handler := NewHTTPHandler(nil, 0)
 	req := httptest.NewRequest(http.MethodOptions, "/mcp", http.NoBody)
+	req.Header.Set("Origin", "https://example.com")
+	req.Header.Set("Access-Control-Request-Method", "DELETE")
+	req.Header.Set("Access-Control-Request-Headers", "mcp-session-id, mcp-protocol-version")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -344,8 +367,17 @@ func TestHTTP_OptionsPreflight(t *testing.T) {
 	if w.Header().Get("Access-Control-Allow-Origin") == "" {
 		t.Error("Missing Access-Control-Allow-Origin header")
 	}
-	if w.Header().Get("Access-Control-Expose-Headers") == "" {
-		t.Error("Missing Access-Control-Expose-Headers header")
+	if w.Header().Get("Access-Control-Expose-Headers") != "Mcp-Session-Id" {
+		t.Error("session ID must be exposed to the client")
+	}
+	if methods := w.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(methods, "DELETE") {
+		t.Errorf("DELETE not allowed by preflight: %q", methods)
+	}
+	headers := strings.ToLower(w.Header().Get("Access-Control-Allow-Headers"))
+	for _, name := range []string{"mcp-session-id", "mcp-protocol-version"} {
+		if !strings.Contains(headers, name) {
+			t.Errorf("preflight missing %s in %q", name, headers)
+		}
 	}
 }
 
@@ -433,6 +465,9 @@ func TestHTTP_CORSAllowedOrigins(t *testing.T) {
 	w2 := httptest.NewRecorder()
 	handler.ServeHTTP(w2, req2)
 
+	if w2.Code != http.StatusForbidden {
+		t.Errorf("disallowed origin returned %d, want 403", w2.Code)
+	}
 	if got := w2.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("Expected no Access-Control-Allow-Origin for disallowed origin, got %q", got)
 	}
