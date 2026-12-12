@@ -164,6 +164,7 @@ func TestHTTP_UpstreamAuthFailure(t *testing.T) {
 		wantStatus int
 	}{
 		{"rejected token on tool", tool, "", 401, 404},
+		{"rejected token in batch", "[" + list + "," + tool + "]", "", 401, 404},
 		{"rejected token on resource", resource, "", 401, 404},
 		{"permission denied", tool, "", 403, 200},
 		{"upstream error", tool, "", 500, 200},
@@ -306,6 +307,46 @@ func TestHTTP_Notification(t *testing.T) {
 
 	if w.Code != http.StatusAccepted {
 		t.Errorf("Expected 202, got %d", w.Code)
+	}
+}
+
+func TestHTTP_Batch(t *testing.T) {
+	upstream := setupTestUmamiServer()
+	defer upstream.Close()
+	handler := NewHTTPHandler(nil, 1)
+	id := initializeSession(t, handler, upstream.URL)
+	const ping = `{"jsonrpc":"2.0","id":"p","method":"ping"}`
+	const notify = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	w := sessionPost(handler, id, "["+notify+"]")
+	if w.Code != http.StatusAccepted || w.Body.Len() != 0 {
+		t.Fatalf("notification batch: %d %s", w.Code, w.Body)
+	}
+	w = sessionPost(handler, id, "["+notify+","+ping+"]")
+	var replies []Response
+	if err := json.Unmarshal(w.Body.Bytes(), &replies); err != nil || len(replies) != 1 ||
+		replies[0].ID != "p" || replies[0].Error != nil {
+		t.Fatalf("expected a single reply in an array: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestHTTP_InvalidBatch(t *testing.T) {
+	upstream := setupTestUmamiServer()
+	defer upstream.Close()
+	handler := NewHTTPHandler(nil, 1)
+	id := initializeSession(t, handler, upstream.URL)
+	const body = `[{"jsonrpc":"2.0","id":2,"method":"initialize"},42,{"jsonrpc":"2.0","id":"p","method":"ping"}]`
+	w := sessionPost(handler, id, body)
+	var replies []Response
+	if err := json.Unmarshal(w.Body.Bytes(), &replies); err != nil || len(replies) != 3 ||
+		replies[0].Error == nil || replies[0].Error.Code != -32600 || replies[1].Error == nil ||
+		replies[1].Error.Code != -32600 || replies[2].ID != "p" {
+		t.Fatalf("invalid batch members: %d %s", w.Code, w.Body)
+	}
+	w = sessionPost(handler, id, "[]")
+	var invalid Response
+	if err := json.Unmarshal(w.Body.Bytes(), &invalid); err != nil ||
+		invalid.Error == nil || invalid.Error.Code != -32600 {
+		t.Fatalf("expected invalid request for empty batch: %s", w.Body)
 	}
 }
 

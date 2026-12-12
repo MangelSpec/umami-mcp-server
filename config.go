@@ -52,7 +52,7 @@ func LoadConfig() (*Config, error) {
 	}
 	if config.APIKey == "" && (config.Username == "" || config.Password == "") {
 		return nil, fmt.Errorf("missing required configuration: set UMAMI_API_KEY " +
-			"(for Umami Cloud) or both UMAMI_USERNAME and UMAMI_PASSWORD (for self-hosted)")
+			"or both UMAMI_USERNAME and UMAMI_PASSWORD (for self-hosted)")
 	}
 
 	return config, nil

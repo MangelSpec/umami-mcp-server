@@ -92,20 +92,20 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req Request
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeJSONRPCError(w, nil, &Error{Code: -32700, Message: "Parse error"})
+	msg, rpcErr := parseMessage(body)
+	if rpcErr != nil {
+		writeJSONRPCError(w, nil, rpcErr)
 		return
 	}
 
-	if req.ID != nil && req.Method == "initialize" {
-		h.handleInitialize(w, r, req)
+	if !msg.batch && len(msg.calls) == 1 && msg.calls[0].request.Method == initializeMethod {
+		h.handleInitialize(w, r, msg.calls[0].request)
 		return
 	}
 
 	sessionID := r.Header.Get("Mcp-Session-Id")
 	if sessionID == "" {
-		if req.ID == nil {
+		if len(msg.calls) == 0 {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -120,21 +120,22 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.releaseSession(sess)
 
-	if req.ID == nil {
+	if len(msg.calls) == 0 {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 
-	resp := sess.server.HandleRequest(req)
-	if resp.Error != nil && errors.Is(resp.Error.cause, errTokenRejected) {
-		h.deleteSession(sessionID)
-		http.Error(w, "Invalid session", http.StatusNotFound)
-		return
+	replies := msg.dispatch(sess.server)
+	for _, resp := range replies {
+		if resp.Error != nil && errors.Is(resp.Error.cause, errTokenRejected) {
+			h.deleteSession(sessionID)
+			http.Error(w, "Invalid session", http.StatusNotFound)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	data, _ := json.Marshal(resp)
-	_, _ = w.Write(data)
+	_ = json.NewEncoder(w).Encode(msg.payload(replies))
 }
 
 type umamiCreds struct {
@@ -189,7 +190,7 @@ func extractUmamiCreds(r *http.Request) umamiCreds {
 }
 
 const missingCredsMsg = "Missing required credentials: provide X-Umami-Host plus either " +
-	"X-Umami-Api-Key (Umami Cloud) or X-Umami-Username and X-Umami-Password (self-hosted)"
+	"X-Umami-Api-Key or X-Umami-Username and X-Umami-Password (self-hosted)"
 
 func (h *HTTPHandler) handleInitialize(w http.ResponseWriter, r *http.Request, req Request) {
 	creds := extractUmamiCreds(r)

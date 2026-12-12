@@ -48,11 +48,11 @@ Connect your Umami Analytics to any MCP client - Claude Desktop, VS Code, Cursor
 - "What devices and browsers are my users using?"
 - "Show me the user journey - what pages do visitors typically view in sequence?"
 
-### Sessions & Replay
+### Visitor Sessions
 
-- "How many sessions were recorded last month? List the most active ones"
-- "Walk me through what session <id> did — the pages and events in order"
-- "Which recorded sessions came from mobile in Sweden?"
+- "How many visitor sessions were there last month? List the most active ones"
+- "Walk me through the pages and events associated with session <id> in chronological order"
+- "Which sessions came from mobile devices in Sweden?"
 
 ### Real-time Monitoring
 
@@ -387,14 +387,16 @@ For clients that use a `command` field (Claude Desktop, Cursor, etc.):
 
 | Tool | Description |
 |---|---|
-| `get_websites` | List all websites (call this first to get website IDs) |
+| `get_websites` | List websites across all pages. Set `includeTeams` to `true` to include shared sites |
 | `get_stats` | Aggregated statistics — pageviews, visitors, bounces, total time |
-| `get_pageviews` | Pageview and session counts grouped by time unit |
-| `get_metrics` | Breakdown by page, referrer, browser, OS, device, country, etc. |
+| `get_pageviews` | Pageview counts by time unit. Set `include_sessions` to `true` for both time series |
+| `get_metrics` | Rank values by `metric_type`. The `path` dimension counts distinct sessions per path. Use `get_pageviews` for total views |
 | `get_active` | Current active visitor count in real-time |
-| `get_sessions` | List individual visitor sessions, with total count — the sessions session replay records |
+| `get_sessions` | List visitor sessions with matching count, page details and the `isCapped` flag when available. Replay availability is tracked separately |
 | `get_session_stats` | Aggregated session totals — pageviews, visitors, visits, countries, events |
-| `get_session_activity` | Ordered pageview/event timeline for a single session |
+| `get_session_activity` | Up to 500 activities, newest first. Umami can include sessions linked to the same visitor |
+
+By default, `get_pageviews` returns a list of points with a time label (`t`) and count (`y`). With `include_sessions` enabled, it returns an object containing separate `pageviews` and `sessions` lists. If an older Umami response omits session data, `sessions` is `null`.
 
 ## Configuration
 
@@ -403,9 +405,9 @@ For clients that use a `command` field (Claude Desktop, Cursor, etc.):
 | Variable | Default | Description |
 |---|---|---|
 | `UMAMI_URL` | *required* | Your Umami instance URL (use `https://api.umami.is` for Umami Cloud) |
-| `UMAMI_USERNAME` | *required for self-hosted* | Umami username |
-| `UMAMI_PASSWORD` | *required for self-hosted* | Umami password |
-| `UMAMI_API_KEY` | *required for Umami Cloud* | API key from your Umami Cloud account (alternative to username/password) |
+| `UMAMI_USERNAME` | *required for password login* | Self-hosted Umami username |
+| `UMAMI_PASSWORD` | *required for password login* | Self-hosted Umami password |
+| `UMAMI_API_KEY` | *required for Umami Cloud* | Cloud API key or a self-hosted key with an explicit `/api` endpoint |
 | `UMAMI_TEAM_ID` | | Team ID for [team-based setups](#team-websites) |
 | `TRANSPORT` | `stdio` | Transport mode (`stdio` or `http`) |
 | `PORT` | `8080` | HTTP server port |
@@ -433,13 +435,15 @@ api_key: your-api-key
 
 Environment variables take priority over the config file.
 
+For a [self-hosted API key](https://docs.umami.is/docs/api/authentication), set `UMAMI_URL` to your API endpoint ending in `/api` and set `UMAMI_API_KEY`. For HTTP, use the same endpoint in `X-Umami-Host` and pass the key in `X-Umami-Api-Key`. The server sends the key to Umami as a bearer token. For username and password login, keep using the instance URL without `/api`.
+
 ### Umami Cloud
 
 Umami Cloud (the hosted version at [cloud.umami.is](https://cloud.umami.is)) does not support username/password authentication. Use an API key from your Umami Cloud account settings and set `UMAMI_URL=https://api.umami.is` together with `UMAMI_API_KEY=...`. For HTTP transport, send the `X-Umami-Api-Key` header instead of `X-Umami-Username`/`X-Umami-Password`.
 
 ### Team Websites
 
-If your Umami instance uses teams and your websites are assigned to a team rather than individual users, `get_websites` may return an empty list. Set `UMAMI_TEAM_ID` to fetch websites from your team instead. For HTTP transport, use the `X-Umami-Team-Id` header.
+Call `get_websites` with `includeTeams` set to `true` to include websites accessible through team membership. The `umami://websites` resource and built-in prompts include teams. To restrict discovery to one team, set `UMAMI_TEAM_ID` or use the `X-Umami-Team-Id` header for HTTP.
 
 You can find your team ID in your Umami dashboard under **Settings > Teams**.
 
